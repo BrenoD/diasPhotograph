@@ -260,8 +260,9 @@ let raws = 0;
 await pool(files, CONC, async (f, k) => {
   try {
     const name = `${stem(f)}.webp`;
-    if (!coverTarget && !args.source && prevDims.has(f) && haveThumb.has(name) && havePreview.has(name)) {
+    if (!args.source && prevDims.has(f) && haveThumb.has(name) && havePreview.has(name)) {
       photos[k] = prevDims.get(f);
+      if (coverTarget) fps.set(f, await fingerprint(await store.get(`${slug}/thumb/${name}`)));
       bar(++done, files.length, t0);
       return;
     }
