@@ -177,10 +177,6 @@ const store = makeStore();
 console.log(`\nDias Photographer — projeto "${title}" (${slug})`);
 console.log(`Destino: ${store.label}\n`);
 
-if (store.canWrite) {
-  const w = await store.canWrite();
-  if (w !== true) die(`O R2 recusou gravar no bucket (${w}). A chave precisa da permissão "Object Read & Write".`);
-}
 
 let files;
 let readOriginal;
@@ -223,6 +219,10 @@ if (args.source) {
   }
 }
 if (!files.length) die("Nenhuma foto (jpg/png/tif/webp) na pasta.");
+if (store.canWrite) {
+  const w = await store.canWrite();
+  if (w !== true) die(`O R2 recusou gravar no bucket (${w}). A chave precisa da permissão "Object Read & Write".`);
+}
 
 const skipped = [];
 const coverTarget = args["cover-match"] ? decodeFp(args["cover-match"]) : null;
