@@ -19,7 +19,14 @@ const enc = (s) => s.split("/").map(encodeURIComponent).join("/");
 
 export const thumbUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/thumb/${enc(stem(f))}.webp`;
 export const previewUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/preview/${enc(stem(f))}.webp`;
-export const originalUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/${p.orig === "" ? "" : "original/"}${enc(f)}`;
+// foto RAW: o download é o JPEG da câmera extraído (campo "o")
+const photoOf = (p, f) => (p._byF ||= new Map(p.photos.map((ph) => [ph.f, ph]))).get(f);
+export const originalUrl = (p, f) => {
+  const ph = photoOf(p, f);
+  if (ph?.o) return `${baseOf(p)}/${enc(p.slug)}/${enc(ph.o)}`;
+  return `${baseOf(p)}/${enc(p.slug)}/${p.orig === "" ? "" : "original/"}${enc(f)}`;
+};
+export const downloadName = (p, f) => (photoOf(p, f)?.o ? stem(f) + ".jpg" : f).split("/").pop();
 export const zipUrl = (p) => `${baseOf(p)}/${enc(p.slug)}/${enc(p.zip || p.slug + ".zip")}`;
 export const coverUrl = (p) => `${baseOf(p)}/${enc(p.slug)}/thumb/${enc(stem(p.cover))}.webp`;
 
@@ -77,7 +84,7 @@ function saveBlob(blob, filename) {
  *  de compartilhamento, onde "Salvar Imagem" manda direto pra Galeria. */
 export async function downloadOriginal(p, f) {
   const url = originalUrl(p, f);
-  const name = f.split("/").pop();
+  const name = downloadName(p, f);
   try {
     const blob = await fetchBlob(url);
     if (isIOS() && navigator.canShare) {
@@ -97,7 +104,7 @@ export async function downloadOriginal(p, f) {
 export async function downloadMany(p, files, onProgress) {
   let done = 0;
   for (const f of files) {
-    try { saveBlob(await fetchBlob(originalUrl(p, f)), f.split("/").pop()); } catch {}
+    try { saveBlob(await fetchBlob(originalUrl(p, f)), downloadName(p, f)); } catch {}
     onProgress?.(++done, files.length);
     await new Promise((r) => setTimeout(r, 350));
   }

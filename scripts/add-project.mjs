@@ -23,6 +23,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
+import { looksRaw, extractJpeg } from "./raw.mjs";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const EXT = /\.(jpe?g|png|tiff?|webp)$/i;
@@ -254,6 +255,7 @@ console.log(`${files.length} fotos. Gerando miniaturas${args.source ? " e envian
 const photos = new Array(files.length);
 const t0 = Date.now();
 let done = 0;
+let raws = 0;
 
 await pool(files, CONC, async (f, k) => {
   try {
@@ -263,8 +265,18 @@ await pool(files, CONC, async (f, k) => {
       bar(++done, files.length, t0);
       return;
     }
-    const buf = await readOriginal(f);
+    let buf = await readOriginal(f);
     if (args.source) await store.put(`${slug}/original/${f}`, buf);
+    // RAW: usa o JPEG da própria câmera, embutido no arquivo, como versão para download
+    let o;
+    if (looksRaw(buf)) {
+      const x = await extractJpeg(buf, (j) => sharp(j).metadata());
+      if (!x) throw new Error("arquivo RAW sem JPEG embutido");
+      o = `jpeg/${stem(f)}.jpg`;
+      await store.put(`${slug}/${o}`, x.jpeg, "image/jpeg");
+      buf = x.jpeg;
+      raws++;
+    }
     const magic = buf.subarray(0, 16);
     const img = sharp(buf, { failOn: "none" }).rotate(); // respeita a orientação EXIF
     await img.metadata().catch((e) => {
@@ -279,7 +291,7 @@ await pool(files, CONC, async (f, k) => {
       store.put(`${slug}/thumb/${stem(f)}.webp`, thumb.data, "image/webp"),
       store.put(`${slug}/preview/${stem(f)}.webp`, preview, "image/webp"),
     ]);
-    photos[k] = { f, w: thumb.info.width, h: thumb.info.height };
+    photos[k] = { f, w: thumb.info.width, h: thumb.info.height, ...(o ? { o } : {}) };
     if (coverTarget) fps.set(f, await fingerprint(thumb.data));
   } catch (e) {
     skipped.push(`${f}: ${e.message}${e.magic ? ` [início do arquivo: ${e.magic}]` : ""}`);
@@ -287,6 +299,7 @@ await pool(files, CONC, async (f, k) => {
   bar(++done, files.length, t0);
 });
 process.stdout.write("\n");
+if (raws) console.log(`${raws} foto(s) RAW: usado o JPEG em tamanho real embutido pela câmera (o RAW continua guardado).`);
 
 const ok = photos.filter(Boolean);
 if (skipped.length) console.warn(`\n⚠ ${skipped.length} foto(s) ignorada(s):\n  ${skipped.join("\n  ")}`);
@@ -302,7 +315,8 @@ if (!args["no-zip"]) {
   const t1 = Date.now();
   let z = 0;
   for (const p of ok) {
-    archive.append(await streamOriginal(p.f), { name: `${title}/${p.f}` });
+    const stream = p.o ? await store.stream(`${slug}/${p.o}`) : await streamOriginal(p.f);
+    archive.append(stream, { name: `${title}/${p.o ? `${stem(p.f)}.jpg` : p.f}` });
     await once(archive, "entry");
     bar(++z, ok.length, t1);
   }
