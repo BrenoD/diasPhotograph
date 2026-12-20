@@ -17,7 +17,8 @@
       font-size: 28px; margin: 0 0 14px; text-align: center;
     }
     label { display: block; font-size: 11px; letter-spacing: .22em; text-transform: uppercase; color: var(--wine-light); margin: 14px 0 6px; }
-    input[type=text], input[type=password] {
+    input[type=text], input[type=password], input[type=date] {
+      -webkit-appearance: none; appearance: none; min-height: 46px; display: block;
       width: 100%; border: 1px solid var(--cream-3); background: #fbf8f2; color: var(--wine);
       padding: 12px; font: 16px var(--sans);
     }
@@ -62,10 +63,22 @@
     </section>
 
     <section class="panel">
-      <h2>Novo envio</h2>
-      <label for="folder">Pasta do projeto</label>
-      <input type="text" id="folder" placeholder="ex.: anaVecci-birthday" autocapitalize="off" spellcheck="false">
-      <p class="hint">As fotos vão para <b id="dest">…/original/</b>. Fotos que já estão lá com o mesmo tamanho são puladas.</p>
+      <h2>Projeto</h2>
+      <label for="title">Nome no site</label>
+      <input type="text" id="title" placeholder="ex.: Ana Vecci's Birthday">
+      <label for="date">Data</label>
+      <input type="date" id="date">
+      <label for="folder">Pasta no R2</label>
+      <input type="text" id="folder" placeholder="criada a partir do nome" autocapitalize="off" spellcheck="false">
+      <p class="hint">As fotos vão para <b id="dest">…/original/</b>. Fotos que já estão lá inteiras são puladas.</p>
+      <label>Capa</label>
+      <span class="btn file-btn" style="width:100%;justify-content:center">Escolher foto de capa
+        <input type="file" id="coverFile" accept="image/*">
+      </span>
+      <p class="hint" id="coverName">Opcional. Se não escolher, a primeira foto vira a capa.</p>
+      <p class="hint" id="status"></p>
+
+      <h2 style="margin-top:34px">Fotos</h2>
 
       <div class="actions">
         <span class="btn solid file-btn">Escolher fotos
@@ -78,6 +91,13 @@
       <div class="stats" id="stats"></div>
       <div class="actions"><button class="btn" id="start" disabled>Enviar</button></div>
       <div class="log" id="log"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Publicar</h2>
+      <p class="hint" style="text-align:center">Quando todas as fotos estiverem enviadas, toque abaixo. O projeto aparece no site em até ~20 minutos.</p>
+      <div class="actions"><button class="btn solid" id="publish">Publicar no site</button></div>
+      <p class="stats" id="pubStatus" style="margin-top:14px"></p>
     </section>
   </main>
 
@@ -132,6 +152,7 @@
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         await listSizes(".dias-check");
         alert("Chaves funcionando ✓");
+        loadProject();
         $("#keys").open = false;
       } catch (e) {
         alert(`Não funcionou (${e.message}).\nConfira as chaves e se o CORS do bucket tem "PUT".`);
@@ -139,18 +160,98 @@
     };
     $("#forget").onclick = () => { localStorage.removeItem(KEY); fields.forEach((f) => f !== "bucket" && ($("#" + f).value = "")); };
 
-    // ---------- envio ----------
-    const folder = () => $("#folder").value.trim().replace(/^\/+|\/+$/g, "");
-    $("#folder").value = localStorage.getItem("dias-folder") || "";
+    // ---------- projeto ----------
+    const slugify = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['’]/g, "")
+      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const folder = () => $("#folder").value.trim().replace(/^\/+|\/+$/g, "").replace(/[^A-Za-z0-9._-]+/g, "-");
     const showDest = () => ($("#dest").textContent = `${cfg().bucket}/${folder() || "…"}/original/`);
-    $("#folder").oninput = () => { localStorage.setItem("dias-folder", folder()); showDest(); };
+    let folderTouched = false;
+    let coverName = "";
+
+    const remember = () => localStorage.setItem("dias-project", JSON.stringify({
+      title: $("#title").value, date: $("#date").value, folder: $("#folder").value, folderTouched, coverName }));
+    const last = JSON.parse(localStorage.getItem("dias-project") || "{}");
+    $("#title").value = last.title || "";
+    $("#date").value = last.date || new Date().toISOString().slice(0, 10);
+    $("#folder").value = last.folder || localStorage.getItem("dias-folder") || "";
+    folderTouched = !!last.folderTouched || !!$("#folder").value;
+    coverName = last.coverName || "";
+    if (coverName) $("#coverName").textContent = `Capa: ${coverName}`;
     showDest();
+
+    $("#title").oninput = () => {
+      if (!folderTouched) $("#folder").value = slugify($("#title").value);
+      showDest(); remember();
+    };
+    $("#date").onchange = remember;
+    $("#folder").oninput = () => { folderTouched = $("#folder").value !== ""; showDest(); remember(); };
+    $("#folder").onchange = () => loadProject();
+    $("#coverFile").onchange = (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      coverName = f.name;
+      $("#coverName").textContent = `Capa: ${coverName}`;
+      remember();
+    };
+
+    async function getJSON(key) {
+      const r = await signed(keyUrl(key));
+      return r.ok ? r.json() : null;
+    }
+    async function putJSON(key, obj) {
+      const r = await signed(keyUrl(key), { method: "PUT", body: JSON.stringify(obj), headers: { "Content-Type": "application/json" } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    }
+    const meta = () => ({ title: $("#title").value.trim(), date: $("#date").value, cover: coverName || undefined });
+
+    // ao abrir uma pasta que já existe, traz nome/data/capa e o status da publicação
+    async function loadProject() {
+      if (!folder() || !cfg().secret) return;
+      try {
+        const m = await getJSON(`${folder()}/projeto.json`);
+        if (m) {
+          if (m.title && !$("#title").value) $("#title").value = m.title;
+          if (m.date) $("#date").value = m.date;
+          if (m.cover && !coverName) { coverName = m.cover; $("#coverName").textContent = `Capa: ${coverName}`; }
+          remember();
+        }
+        showStatus(await getJSON(`${folder()}/status.json`), m);
+      } catch {}
+    }
+    function showStatus(st, m) {
+      const el = $("#pubStatus");
+      if (!m?.publishRequestedAt) { el.textContent = ""; return; }
+      if (!st || st.requestedAt !== m.publishRequestedAt) { el.innerHTML = "⏳ Na fila: aparece no site em até ~20 minutos."; return; }
+      if (st.state === "processando") el.innerHTML = "⏳ Processando as fotos agora…";
+      else if (st.state === "ok") el.innerHTML = `<b>✓ Publicado</b> com ${st.count} fotos. <a href="projeto.html?p=${encodeURIComponent(folder())}" style="text-decoration:underline">Ver no site</a>`;
+      else el.innerHTML = `<span class="err">✗ ${st.message || "Erro"}</span><br>Corrija e toque em Publicar de novo.`;
+    }
+    loadProject();
+    setInterval(() => $("#pubStatus").textContent && !/Publicado/.test($("#pubStatus").textContent) && loadProject(), 60_000);
+
+    $("#publish").onclick = async () => {
+      const c = cfg();
+      if (fields.some((f) => !c[f])) { $("#keys").open = true; return alert("Preencha as chaves do R2."); }
+      if (!folder()) return alert("Preencha o nome do projeto.");
+      if (!$("#title").value.trim()) return alert("Preencha o nome que vai aparecer no site.");
+      try {
+        const photos = await listSizes(`${folder()}/original/`);
+        const empty = [...photos.values()].filter((n) => n === 0).length;
+        if (!photos.size) return alert("Ainda não há fotos enviadas nessa pasta.");
+        if (empty) return alert(`${empty} foto(s) estão vazias no R2. Envie de novo antes de publicar.`);
+        const m = { ...meta(), publishRequestedAt: new Date().toISOString() };
+        await putJSON(`${folder()}/projeto.json`, m);
+        showStatus(null, m);
+      } catch (e) {
+        alert(`Não consegui pedir a publicação (${e.message}).`);
+      }
+    };
 
     let picked = [];
     const log = (msg, cls = "") => {
       const d = document.createElement("div");
       d.className = cls; d.textContent = msg;
-      $("#log").prepend(d);
+      $("#log").append(d);
     };
 
     $("#files").onchange = (e) => {
@@ -171,8 +272,9 @@
     $("#start").onclick = async () => {
       const c = cfg();
       if (fields.some((f) => !c[f])) { $("#keys").open = true; return alert("Preencha as chaves do R2."); }
-      if (!folder()) return alert("Preencha a pasta do projeto.");
+      if (!folder()) return alert("Preencha o nome do projeto.");
       const prefix = `${folder()}/original/`;
+      remember();
       $("#start").disabled = true;
       $("#files").disabled = true;
       let lock = null;
@@ -227,6 +329,8 @@
           const total = [...after.values()].reduce((n, s) => n + s, 0);
           log(`✓ Tudo certo: ${after.size} fotos em ${prefix} (${MB(total)}), idênticas às do celular.`, "ok");
           $("#stats").innerHTML = `<b>Envio concluído ✓</b>`;
+          const prev = (await getJSON(`${folder()}/projeto.json`).catch(() => null)) || {};
+          await putJSON(`${folder()}/projeto.json`, { ...prev, ...meta() });
         }
       } catch (e) {
         log(`✗ ${e.message}. Confira as chaves e o CORS do bucket.`, "err");

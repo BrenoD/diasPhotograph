@@ -66,13 +66,13 @@ const { values: args } = parseArgs({
 });
 
 const die = (m) => { console.error(`\n✗ ${m}\n`); process.exit(1); };
-const slugify = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slugify = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['’]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 if (!args.title && !args.slug) die('Informe pelo menos --title "Nome do projeto"');
 // --slug é usado como está (é o nome da pasta no R2, que diferencia maiúsculas)
 const slug = args.slug ? args.slug.trim().replace(/[^A-Za-z0-9._-]+/g, "-") : slugify(args.title);
-const title = args.title || slug;
-const date = args.date || new Date().toISOString().slice(0, 10);
+let title = args.title || slug;
+let date = args.date || new Date().toISOString().slice(0, 10);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) die("--date deve ser AAAA-MM-DD");
 const CONC = Math.max(1, Number(args.concurrency) || 6);
 
@@ -174,6 +174,16 @@ function bar(done, total, start) {
 
 // ---------- principal ----------
 const store = makeStore();
+// nome, data e capa definidos na página enviar.html ficam em <slug>/projeto.json
+let meta = {};
+if (!args.source) {
+  try {
+    meta = JSON.parse((await store.get(`${slug}/projeto.json`)).toString("utf8"));
+    if (!args.title && meta.title) title = String(meta.title);
+    if (!args.date && /^\d{4}-\d{2}-\d{2}$/.test(meta.date || "")) date = meta.date;
+    if (!args.cover && meta.cover) args.cover = String(meta.cover);
+  } catch {}
+}
 console.log(`\nDias Photographer — projeto "${title}" (${slug})`);
 console.log(`Destino: ${store.label}\n`);
 
@@ -227,6 +237,12 @@ if (args.source) {
 if (!files.length) die("Nenhuma foto (jpg/png/tif/webp) na pasta.");
 checkWrite();
 
+// reaproveita miniaturas de uma publicação anterior (envio em lotes)
+const prevData = JSON.parse(await fsp.readFile(path.join(ROOT, `data/projects/${slug}.json`), "utf8").catch(() => "{}"));
+const prevDims = new Map((prevData.photos || []).map((p) => [p.f, p]));
+const haveThumb = new Set((await store.list(`${slug}/thumb/`)).map((k) => k.slice(`${slug}/thumb/`.length)));
+const havePreview = new Set((await store.list(`${slug}/preview/`)).map((k) => k.slice(`${slug}/preview/`.length)));
+
 const skipped = [];
 const coverTarget = args["cover-match"] ? decodeFp(args["cover-match"]) : null;
 const fps = new Map();
@@ -237,6 +253,12 @@ let done = 0;
 
 await pool(files, CONC, async (f, k) => {
   try {
+    const name = `${stem(f)}.webp`;
+    if (!coverTarget && !args.source && prevDims.has(f) && haveThumb.has(name) && havePreview.has(name)) {
+      photos[k] = prevDims.get(f);
+      bar(++done, files.length, t0);
+      return;
+    }
     const buf = await readOriginal(f);
     if (args.source) await store.put(`${slug}/original/${f}`, buf);
     const img = sharp(buf, { failOn: "none" }).rotate(); // respeita a orientação EXIF
@@ -288,7 +310,8 @@ if (coverTarget && fps.size) {
   console.log(`\nCapa por imagem: ${ranked.slice(0, 3).map(([f, d]) => `${f} (${d})`).join(", ")}`);
 }
 const extra = args.base ? { base: args.base } : {};
-const project = { slug, title, date, cover, ...extra, ...(origDir === "" ? { orig: "" } : {}), ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
+const stamps = { publishedAt: new Date().toISOString(), ...(meta.publishRequestedAt ? { requestedAt: meta.publishRequestedAt } : {}) };
+const project = { slug, title, date, cover, ...stamps, ...extra, ...(origDir === "" ? { orig: "" } : {}), ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
 await fsp.mkdir(path.join(ROOT, "data/projects"), { recursive: true });
 await fsp.writeFile(path.join(ROOT, `data/projects/${slug}.json`), JSON.stringify(project) + "\n");
 

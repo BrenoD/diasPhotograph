@@ -59,8 +59,10 @@ Repositório → **Settings → Secrets and variables → Actions** → *New rep
 
 ### Passo 1 — subir os originais (o único passo pesado)
 
-**Pelo celular:** abra `…/enviar.html` (página escondida, sem link no site),
-preencha as chaves do R2 uma vez, digite a pasta do projeto e escolha as fotos.
+**Pelo celular (tudo em um):** abra `…/enviar.html` (página escondida, sem link no site),
+preencha as chaves do R2 uma vez, digite o nome do projeto, a data, escolha a capa e as fotos.
+Depois toque em **Publicar no site**: a cada 15 minutos o GitHub confere os pedidos e publica
+sozinho (workflow *Publicar projetos enviados*). O status aparece na própria página.
 O arquivo vai exatamente como está (sem compressão) e no fim a página confere
 se o tamanho de cada foto no R2 é igual ao do celular. Pode enviar em lotes:
 o que já foi enviado inteiro é pulado.
