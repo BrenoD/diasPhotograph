@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "slug": "demo-aniversario",
+    "title": "Aniversário da Ana (demonstração)",
+    "date": "2026-12-14",
+    "cover": "IMG_1004.jpg",
+    "base": "demo",
+    "count": 24
+  },
+  {
+    "slug": "demo-batizado",
+    "title": "Batizado do Pedro (demonstração)",
+    "date": "2026-11-02",
+    "cover": "IMG_1009.jpg",
+    "base": "demo",
+    "count": 24
+  }
+]

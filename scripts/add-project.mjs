@@ -36,6 +36,7 @@ const { values: args } = parseArgs({
     date: { type: "string" },
     source: { type: "string" },
     cover: { type: "string" },
+    base: { type: "string" },
     "no-zip": { type: "boolean", default: false },
     concurrency: { type: "string", default: "6" },
   },
@@ -216,13 +217,14 @@ if (!args["no-zip"]) {
 
 // ---------- dados do site ----------
 const cover = args.cover && ok.some((p) => p.f === args.cover) ? args.cover : ok[0].f;
-const project = { slug, title, date, cover, ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
+const extra = args.base ? { base: args.base } : {};
+const project = { slug, title, date, cover, ...extra, ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
 await fsp.mkdir(path.join(ROOT, "data/projects"), { recursive: true });
 await fsp.writeFile(path.join(ROOT, `data/projects/${slug}.json`), JSON.stringify(project) + "\n");
 
 const listPath = path.join(ROOT, "data/projects.json");
 const list = JSON.parse(await fsp.readFile(listPath, "utf8").catch(() => "[]")).filter((p) => p.slug !== slug);
-list.push({ slug, title, date, cover, count: ok.length });
+list.push({ slug, title, date, cover, ...extra, count: ok.length });
 list.sort((a, b) => b.date.localeCompare(a.date));
 await fsp.writeFile(listPath, JSON.stringify(list, null, 2) + "\n");
 
