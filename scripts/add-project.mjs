@@ -265,7 +265,12 @@ await pool(files, CONC, async (f, k) => {
     }
     const buf = await readOriginal(f);
     if (args.source) await store.put(`${slug}/original/${f}`, buf);
+    const magic = buf.subarray(0, 16);
     const img = sharp(buf, { failOn: "none" }).rotate(); // respeita a orientação EXIF
+    await img.metadata().catch((e) => {
+      e.magic = `${magic.toString("hex")} "${magic.toString("latin1").replace(/[^\x20-\x7e]/g, ".")}"`;
+      throw e;
+    });
     const [thumb, preview] = await Promise.all([
       img.clone().resize({ width: 800, height: 800, fit: "inside", withoutEnlargement: true }).webp({ quality: 78 }).toBuffer({ resolveWithObject: true }),
       img.clone().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true }).webp({ quality: 86 }).toBuffer(),
@@ -277,7 +282,7 @@ await pool(files, CONC, async (f, k) => {
     photos[k] = { f, w: thumb.info.width, h: thumb.info.height };
     if (coverTarget) fps.set(f, await fingerprint(thumb.data));
   } catch (e) {
-    skipped.push(`${f}: ${e.message}`);
+    skipped.push(`${f}: ${e.message}${e.magic ? ` [início do arquivo: ${e.magic}]` : ""}`);
   }
   bar(++done, files.length, t0);
 });
