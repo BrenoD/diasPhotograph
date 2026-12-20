@@ -58,6 +58,14 @@ Repositório → **Settings → Secrets and variables → Actions** → *New rep
 ## Adicionar um projeto novo
 
 ### Passo 1 — subir os originais (o único passo pesado)
+
+**Pelo celular:** abra `…/enviar.html` (página escondida, sem link no site),
+preencha as chaves do R2 uma vez, digite a pasta do projeto e escolha as fotos.
+O arquivo vai exatamente como está (sem compressão) e no fim a página confere
+se o tamanho de cada foto no R2 é igual ao do celular. Pode enviar em lotes:
+o que já foi enviado inteiro é pulado.
+
+**Pelo computador:**
 700 fotos são vários GB, então elas vão direto do seu computador para o R2.
 O jeito mais rápido é o **rclone** (envia muitas fotos em paralelo):
 
