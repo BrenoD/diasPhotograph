@@ -34,7 +34,7 @@ O original nunca é recomprimido: quem baixa recebe o mesmo arquivo que saiu da 
 ## Configuração (uma vez só)
 
 ### 1. Cloudflare R2
-1. Crie uma conta em cloudflare.com → **R2** → *Create bucket* (ex.: `dias-fotos`).
+1. Crie uma conta em cloudflare.com → **R2** → *Create bucket* (ex.: `dias-foto`).
 2. Bucket → **Settings → Public access**: ligue o domínio `r2.dev` ou, melhor,
    conecte um domínio seu (ex.: `fotos.seudominio.com`).
 3. Bucket → **Settings → CORS policy**: cole o conteúdo de `docs/r2-cors.json`
@@ -64,7 +64,7 @@ O jeito mais rápido é o **rclone** (envia muitas fotos em paralelo):
 ```bash
 # uma vez: brew install rclone && rclone config
 #   (tipo "s3", provider "Cloudflare", cole as chaves; nome do remoto: r2)
-rclone copy ~/Fotos/aniversario-ana r2:dias-fotos/aniversario-da-ana/original \
+rclone copy ~/Fotos/aniversario-ana r2:dias-foto/aniversario-da-ana/original \
   --transfers 16 --progress
 ```
 
