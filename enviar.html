@@ -236,9 +236,12 @@
       if (!$("#title").value.trim()) return alert("Preencha o nome que vai aparecer no site.");
       try {
         const photos = await listSizes(`${folder()}/original/`);
-        const empty = [...photos.values()].filter((n) => n === 0).length;
+        const empty = [...photos].filter(([, n]) => n === 0).map(([k]) => k.split("/").pop());
         if (!photos.size) return alert("Ainda não há fotos enviadas nessa pasta.");
-        if (empty) return alert(`${empty} foto(s) estão vazias no R2. Envie de novo antes de publicar.`);
+        if (empty.length && !confirm(
+          `${photos.size - empty.length} fotos estão ok.\n\n${empty.length} estão vazias (0 bytes) e vão ficar de fora do site:\n` +
+          `${empty.slice(0, 15).join(", ")}${empty.length > 15 ? "…" : ""}\n\n` +
+          "Se alguma delas faz parte do ensaio, toque em Cancelar e envie essas fotos de novo. Publicar mesmo assim?")) return;
         const m = { ...meta(), publishRequestedAt: new Date().toISOString() };
         await putJSON(`${folder()}/projeto.json`, m);
         showStatus(null, m);

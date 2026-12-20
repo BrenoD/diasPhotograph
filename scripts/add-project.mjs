@@ -228,9 +228,13 @@ if (args.source) {
   if (sizes.size) {
     const empty = files.filter((f) => sizes.get(prefix + f) === 0);
     const total = files.reduce((n, f) => n + (sizes.get(prefix + f) || 0), 0);
-    const avg = total / files.length;
+    const avg = total / Math.max(1, files.length - empty.length);
     console.log(`Tamanho total dos originais: ${(total / 1e9).toFixed(2)} GB (média ${(avg / 1e6).toFixed(2)} MB por foto)`);
-    if (empty.length) die(`${empty.length} de ${files.length} fotos estão com 0 bytes no R2 (o envio não completou). Envie de novo essas fotos.`);
+    if (empty.length === files.length) die(`Todas as ${files.length} fotos estão com 0 bytes no R2 (o envio não completou). Envie de novo.`);
+    if (empty.length) {
+      console.warn(`⚠ ${empty.length} foto(s) com 0 bytes ficam de fora: ${empty.join(", ")}`);
+      files = files.filter((f) => sizes.get(prefix + f) > 0);
+    }
     if (avg < 1e6) console.warn("⚠ As fotos parecem comprimidas (menos de 1 MB cada, em média).");
   }
 }
