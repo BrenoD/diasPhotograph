@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dias Photographer</title>
+  <meta name="theme-color" content="#f5efe4">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Jost:wght@300;400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a href="./" class="brand">Dias <em>Photographer</em></a>
+    <div class="rule"></div>
+  </header>
+
+  <main>
+    <div class="project-head">
+      <a href="./" class="back">← Projetos</a>
+      <h1 id="title">&nbsp;</h1>
+      <div class="meta" id="meta"></div>
+      <div class="actions">
+        <a class="btn solid" id="zip" href="#">Baixar todas</a>
+        <button class="btn" id="select">Escolher para edição</button>
+      </div>
+    </div>
+    <div class="gallery" id="gallery"></div>
+  </main>
+
+  <div class="selbar" id="selbar">
+    <span class="count" id="selcount">0 fotos</span>
+    <button class="btn" id="cancel">Cancelar</button>
+    <button class="btn" id="genlink">Gerar link</button>
+  </div>
+
+  <div class="modal" id="modal">
+    <div class="modal-box">
+      <h3>Link pronto</h3>
+      <p>Envie este link para o Dias com as fotos que você quer editadas.</p>
+      <input class="link-field" id="link" readonly>
+      <div class="actions">
+        <button class="btn solid" id="share">Enviar</button>
+        <button class="btn" id="copy">Copiar</button>
+        <button class="btn ghost" id="close">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>Dias Photographer</footer>
+
+  <script type="module">
+    import {
+      $, loadProject, fmtDate, zipUrl, renderGallery, createLightbox,
+      downloadOriginal, encodeSelection, toast,
+    } from "./assets/app.js";
+
+    const slug = new URLSearchParams(location.search).get("p");
+    const project = await loadProject(slug).catch(() => null);
+    if (!project) {
+      $("#title").textContent = "Projeto não encontrado";
+      $(".actions").remove();
+      throw new Error("projeto não encontrado");
+    }
+
+    document.title = `${project.title} — Dias Photographer`;
+    $("#title").textContent = project.title;
+    $("#meta").textContent = [fmtDate(project.date), `${project.photos.length} fotos`].filter(Boolean).join(" · ");
+    if (project.zip === false) $("#zip").remove(); else $("#zip").href = zipUrl(project);
+
+    const gallery = $("#gallery");
+    const all = project.photos.map((_, i) => i);
+    const selected = new Set();
+    const lb = createLightbox(project, all);
+
+    const updateBar = () => {
+      $("#selcount").textContent = `${selected.size} ${selected.size === 1 ? "foto" : "fotos"}`;
+      $("#genlink").disabled = selected.size === 0;
+    };
+
+    renderGallery(gallery, project, all, {
+      onOpen: (pos) => lb.open(pos),
+      onDownload: (idx) => downloadOriginal(project, project.photos[idx].f),
+      onToggle: (idx, el) => {
+        selected.has(idx) ? selected.delete(idx) : selected.add(idx);
+        el.classList.toggle("selected", selected.has(idx));
+        updateBar();
+      },
+    });
+
+    const setSelecting = (on) => {
+      gallery.classList.toggle("selecting", on);
+      $("#selbar").classList.toggle("show", on);
+      $("#select").textContent = on ? "Escolhendo…" : "Escolher para edição";
+      if (!on) {
+        selected.clear();
+        gallery.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+      }
+      updateBar();
+    };
+    $("#select").onclick = () => setSelecting(!gallery.classList.contains("selecting"));
+    $("#cancel").onclick = () => setSelecting(false);
+
+    // ---- gerar link ----
+    const modal = $("#modal");
+    $("#genlink").onclick = () => {
+      const code = encodeSelection([...selected].sort((a, b) => a - b), project.photos.length);
+      const url = new URL(`editar.html#${encodeURIComponent(project.slug)}/${code}`, location.href).href;
+      $("#link").value = url;
+      $("#share").hidden = !navigator.share;
+      modal.classList.add("open");
+    };
+    $("#copy").onclick = async () => {
+      await navigator.clipboard.writeText($("#link").value).catch(() => $("#link").select());
+      toast("Link copiado");
+    };
+    $("#share").onclick = () =>
+      navigator.share({
+        title: `Edição — ${project.title}`,
+        text: `Fotos para editar (${selected.size}) — ${project.title}`,
+        url: $("#link").value,
+      }).catch(() => {});
+    $("#close").onclick = () => modal.classList.remove("open");
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.remove("open"); };
+  </script>
+</body>
+</html>

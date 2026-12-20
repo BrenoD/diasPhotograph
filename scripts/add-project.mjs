@@ -1,0 +1,229 @@
+#!/usr/bin/env node
+// Adiciona (ou atualiza) um projeto no Dias Photographer.
+//
+//   npm run add -- --slug aniversario-ana --title "Aniversário da Ana" --date 2026-12-14
+//
+// Origem das fotos:
+//   • sem --source: usa os originais que já estão no R2 em <slug>/original/
+//   • --source <pasta>: envia os originais dessa pasta para o R2
+//
+// Para cada foto gera, sem tocar no original:
+//   <slug>/thumb/<nome>.webp    (~800px, para a grade)
+//   <slug>/preview/<nome>.webp  (~2400px, para a tela cheia)
+// e um <slug>/<slug>.zip com todos os originais (sem compressão).
+// No fim grava data/projects/<slug>.json e atualiza data/projects.json.
+
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { once } from "node:events";
+import { PassThrough, Readable } from "node:stream";
+import { parseArgs } from "node:util";
+import sharp from "sharp";
+import archiver from "archiver";
+import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const EXT = /\.(jpe?g|png|tiff?|webp)$/i;
+const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", tif: "image/tiff", tiff: "image/tiff", webp: "image/webp" };
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
+const { values: args } = parseArgs({
+  options: {
+    slug: { type: "string" },
+    title: { type: "string" },
+    date: { type: "string" },
+    source: { type: "string" },
+    cover: { type: "string" },
+    "no-zip": { type: "boolean", default: false },
+    concurrency: { type: "string", default: "6" },
+  },
+});
+
+const die = (m) => { console.error(`\n✗ ${m}\n`); process.exit(1); };
+const slugify = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+if (!args.title && !args.slug) die('Informe pelo menos --title "Nome do projeto"');
+const slug = args.slug ? slugify(args.slug) : slugify(args.title);
+const title = args.title || slug;
+const date = args.date || new Date().toISOString().slice(0, 10);
+if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) die("--date deve ser AAAA-MM-DD");
+const CONC = Math.max(1, Number(args.concurrency) || 6);
+
+// ---------- armazenamento: R2, ou uma pasta local para testes ----------
+function makeStore() {
+  if (process.env.LOCAL_BUCKET_DIR) {
+    const dir = path.resolve(process.env.LOCAL_BUCKET_DIR);
+    const full = (k) => path.join(dir, k);
+    return {
+      label: `pasta local ${dir}`,
+      async list(prefix) {
+        const d = full(prefix);
+        if (!fs.existsSync(d)) return [];
+        return (await fsp.readdir(d)).map((n) => prefix + n);
+      },
+      async get(key) { return fsp.readFile(full(key)); },
+      async stream(key) { return fs.createReadStream(full(key)); },
+      async put(key, body) { await fsp.mkdir(path.dirname(full(key)), { recursive: true }); await fsp.writeFile(full(key), body); },
+      async putStream(key, stream) {
+        await fsp.mkdir(path.dirname(full(key)), { recursive: true });
+        const out = fs.createWriteStream(full(key));
+        stream.pipe(out);
+        await once(out, "finish");
+      },
+    };
+  }
+
+  const need = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"];
+  const miss = need.filter((k) => !process.env[k]);
+  if (miss.length) die(`Faltam variáveis de ambiente: ${miss.join(", ")} (veja o README)`);
+  const Bucket = process.env.R2_BUCKET;
+  const s3 = new S3Client({
+    region: "auto",
+    endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY },
+  });
+  const typeOf = (k) => MIME[k.split(".").pop().toLowerCase()] || (k.endsWith(".zip") ? "application/zip" : "application/octet-stream");
+
+  return {
+    label: `R2 bucket "${Bucket}"`,
+    async list(prefix) {
+      const keys = [];
+      let ContinuationToken;
+      do {
+        const r = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: prefix, ContinuationToken }));
+        for (const o of r.Contents || []) keys.push(o.Key);
+        ContinuationToken = r.IsTruncated ? r.NextContinuationToken : undefined;
+      } while (ContinuationToken);
+      return keys;
+    },
+    async get(key) {
+      const r = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
+      return Buffer.from(await r.Body.transformToByteArray());
+    },
+    async stream(key) {
+      const r = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
+      return r.Body instanceof Readable ? r.Body : Readable.fromWeb(r.Body);
+    },
+    async put(key, body, type) {
+      await s3.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: type || typeOf(key), CacheControl: IMMUTABLE }));
+    },
+    async putStream(key, stream) {
+      const up = new Upload({
+        client: s3,
+        params: { Bucket, Key: key, Body: stream, ContentType: typeOf(key), ContentDisposition: `attachment; filename="${path.basename(key)}"` },
+        partSize: 64 * 1024 * 1024,
+        queueSize: 4,
+      });
+      await up.done();
+    },
+  };
+}
+
+// ---------- utilidades ----------
+const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+const stem = (f) => f.replace(/\.[^.]+$/, "");
+
+async function pool(items, n, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; await fn(items[k], k); }
+  });
+  await Promise.all(workers);
+}
+
+function bar(done, total, start) {
+  const pct = Math.round((done / total) * 100);
+  const secs = (Date.now() - start) / 1000;
+  const eta = done ? Math.round((secs / done) * (total - done)) : 0;
+  process.stdout.write(`\r  ${String(done).padStart(4)}/${total}  ${String(pct).padStart(3)}%  ~${Math.floor(eta / 60)}m${String(eta % 60).padStart(2, "0")}s restantes   `);
+}
+
+// ---------- principal ----------
+const store = makeStore();
+console.log(`\nDias Photographer — projeto "${title}" (${slug})`);
+console.log(`Destino: ${store.label}\n`);
+
+let files;
+let readOriginal;
+let streamOriginal;
+
+if (args.source) {
+  const src = path.resolve(args.source.replace(/^~/, process.env.HOME || "~"));
+  if (!fs.existsSync(src)) die(`Pasta não encontrada: ${src}`);
+  files = (await fsp.readdir(src)).filter((f) => EXT.test(f) && !f.startsWith(".")).sort(natural);
+  readOriginal = (f) => fsp.readFile(path.join(src, f));
+  streamOriginal = async (f) => fs.createReadStream(path.join(src, f));
+} else {
+  const prefix = `${slug}/original/`;
+  files = (await store.list(prefix)).map((k) => k.slice(prefix.length)).filter((f) => f && !f.includes("/") && EXT.test(f)).sort(natural);
+  readOriginal = (f) => store.get(prefix + f);
+  streamOriginal = (f) => store.stream(prefix + f);
+}
+
+if (!files.length) die(args.source ? "Nenhuma foto (jpg/png/tif/webp) na pasta." : `Nenhuma foto encontrada em ${slug}/original/ — envie os originais antes.`);
+
+const skipped = [];
+console.log(`${files.length} fotos. Gerando miniaturas${args.source ? " e enviando originais" : ""}…`);
+const photos = new Array(files.length);
+const t0 = Date.now();
+let done = 0;
+
+await pool(files, CONC, async (f, k) => {
+  try {
+    const buf = await readOriginal(f);
+    if (args.source) await store.put(`${slug}/original/${f}`, buf);
+    const img = sharp(buf, { failOn: "none" }).rotate(); // respeita a orientação EXIF
+    const [thumb, preview] = await Promise.all([
+      img.clone().resize({ width: 800, height: 800, fit: "inside", withoutEnlargement: true }).webp({ quality: 78 }).toBuffer({ resolveWithObject: true }),
+      img.clone().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true }).webp({ quality: 86 }).toBuffer(),
+    ]);
+    await Promise.all([
+      store.put(`${slug}/thumb/${stem(f)}.webp`, thumb.data, "image/webp"),
+      store.put(`${slug}/preview/${stem(f)}.webp`, preview, "image/webp"),
+    ]);
+    photos[k] = { f, w: thumb.info.width, h: thumb.info.height };
+  } catch (e) {
+    skipped.push(`${f}: ${e.message}`);
+  }
+  bar(++done, files.length, t0);
+});
+process.stdout.write("\n");
+
+const ok = photos.filter(Boolean);
+if (skipped.length) console.warn(`\n⚠ ${skipped.length} foto(s) ignorada(s):\n  ${skipped.join("\n  ")}`);
+
+// zip com todos os originais, montado em streaming (não ocupa disco)
+const zipName = `${slug}.zip`;
+if (!args["no-zip"]) {
+  console.log(`\nMontando ${zipName}…`);
+  const archive = archiver("zip", { store: true });
+  const body = new PassThrough();
+  archive.pipe(body);
+  const uploading = store.putStream(`${slug}/${zipName}`, body);
+  const t1 = Date.now();
+  let z = 0;
+  for (const p of ok) {
+    archive.append(await streamOriginal(p.f), { name: `${title}/${p.f}` });
+    await once(archive, "entry");
+    bar(++z, ok.length, t1);
+  }
+  await archive.finalize();
+  await uploading;
+  process.stdout.write("\n");
+}
+
+// ---------- dados do site ----------
+const cover = args.cover && ok.some((p) => p.f === args.cover) ? args.cover : ok[0].f;
+const project = { slug, title, date, cover, ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
+await fsp.mkdir(path.join(ROOT, "data/projects"), { recursive: true });
+await fsp.writeFile(path.join(ROOT, `data/projects/${slug}.json`), JSON.stringify(project) + "\n");
+
+const listPath = path.join(ROOT, "data/projects.json");
+const list = JSON.parse(await fsp.readFile(listPath, "utf8").catch(() => "[]")).filter((p) => p.slug !== slug);
+list.push({ slug, title, date, cover, count: ok.length });
+list.sort((a, b) => b.date.localeCompare(a.date));
+await fsp.writeFile(listPath, JSON.stringify(list, null, 2) + "\n");
+
+console.log(`\n✓ "${title}" pronto: ${ok.length} fotos em ${Math.round((Date.now() - t0) / 1000)}s.\n`);

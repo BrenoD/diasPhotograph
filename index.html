@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dias Photographer</title>
+  <meta name="theme-color" content="#f5efe4">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Jost:wght@300;400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <h1 class="brand">Dias <em>Photographer</em></h1>
+    <div class="brand-sub">Momentos</div>
+    <div class="rule"></div>
+  </header>
+
+  <main>
+    <section class="projects" id="projects"></section>
+  </main>
+
+  <footer>Dias Photographer</footer>
+
+  <script type="module">
+    import { $, loadProjects, coverUrl, fmtDate } from "./assets/app.js";
+
+    const list = $("#projects");
+    try {
+      const projects = await loadProjects();
+      if (!projects.length) {
+        list.outerHTML = '<p class="empty">Em breve, novos momentos.</p>';
+      }
+      for (const p of projects) {
+        const a = document.createElement("a");
+        a.className = "project-card";
+        a.href = `projeto.html?p=${encodeURIComponent(p.slug)}`;
+        a.innerHTML = `
+          <div class="cover"><img loading="lazy" alt=""></div>
+          <h2></h2>
+          <div class="meta"></div>`;
+        a.querySelector("img").src = coverUrl(p);
+        a.querySelector("h2").textContent = p.title;
+        a.querySelector(".meta").textContent = [fmtDate(p.date), `${p.count} fotos`].filter(Boolean).join(" · ");
+        list.appendChild(a);
+      }
+    } catch (e) {
+      list.outerHTML = '<p class="empty">Não foi possível carregar os projetos.</p>';
+    }
+  </script>
+</body>
+</html>
