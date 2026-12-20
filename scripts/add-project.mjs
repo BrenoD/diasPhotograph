@@ -106,6 +106,9 @@ function makeStore() {
   const Bucket = process.env.R2_BUCKET;
   const s3 = new S3Client({
     region: "auto",
+    // o R2 não aceita os checksums automáticos das versões novas do SDK
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY },
   });
