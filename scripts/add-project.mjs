@@ -178,6 +178,12 @@ console.log(`\nDias Photographer — projeto "${title}" (${slug})`);
 console.log(`Destino: ${store.label}\n`);
 
 
+const writeOk = store.canWrite ? await store.canWrite() : true;
+console.log(writeOk === true ? "Permissão de escrita: ok" : `Permissão de escrita: RECUSADA (${writeOk})`);
+const checkWrite = () => {
+  if (writeOk !== true) die(`O R2 recusou gravar no bucket (${writeOk}). A chave precisa da permissão "Object Read & Write".`);
+};
+
 let files;
 let readOriginal;
 let origDir = "original";
@@ -202,7 +208,7 @@ if (args.source) {
   }
   if (!files.length) {
     const all = await store.list("");
-    console.log(`Nada em ${slug}/. O bucket tem ${all.length} arquivo(s), por exemplo:\n  ${all.slice(0, 10).join("\n  ")}`);
+    console.log(`Nada em ${slug}/. O bucket tem ${all.length} arquivo(s), por exemplo:\n  ${all.slice(0, 15).map((k) => `${k}  (${((sizes.get(k) || 0) / 1e6).toFixed(2)} MB)`).join("\n  ")}`);
     die(`Nenhuma foto encontrada em ${slug}/original/ nem em ${slug}/`);
   }
   console.log(`Originais em: ${prefix}`);
@@ -219,10 +225,7 @@ if (args.source) {
   }
 }
 if (!files.length) die("Nenhuma foto (jpg/png/tif/webp) na pasta.");
-if (store.canWrite) {
-  const w = await store.canWrite();
-  if (w !== true) die(`O R2 recusou gravar no bucket (${w}). A chave precisa da permissão "Object Read & Write".`);
-}
+checkWrite();
 
 const skipped = [];
 const coverTarget = args["cover-match"] ? decodeFp(args["cover-match"]) : null;
