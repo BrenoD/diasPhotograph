@@ -29,6 +29,27 @@ const EXT = /\.(jpe?g|png|tiff?|webp)$/i;
 const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", tif: "image/tiff", tiff: "image/tiff", webp: "image/webp" };
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
+// "impressão digital" de 16x16 em tons de cinza, para achar a capa por imagem
+async function fingerprint(input) {
+  const img = sharp(input, { failOn: "none" }).rotate();
+  const { info } = await img.clone().resize(64).raw().toBuffer({ resolveWithObject: true });
+  const px = await img.clone().resize(16, 16, { fit: "fill" }).greyscale().raw().toBuffer();
+  return { px, portrait: info.height > info.width };
+}
+const decodeFp = (hex) => ({ px: Buffer.from(hex.slice(1), "hex"), portrait: hex[0] === "P" });
+const fpDistance = (a, b) => {
+  let d = 0;
+  for (let i = 0; i < 256; i++) d += (a.px[i] - b.px[i]) ** 2;
+  return a.portrait === b.portrait ? d : d * 4;
+};
+
+// node scripts/add-project.mjs fingerprint <imagem>  → imprime o código para --cover-match
+if (process.argv[2] === "fingerprint") {
+  const fp = await fingerprint(process.argv[3]);
+  console.log((fp.portrait ? "P" : "L") + fp.px.toString("hex"));
+  process.exit(0);
+}
+
 const { values: args } = parseArgs({
   options: {
     slug: { type: "string" },
@@ -36,6 +57,7 @@ const { values: args } = parseArgs({
     date: { type: "string" },
     source: { type: "string" },
     cover: { type: "string" },
+    "cover-match": { type: "string" },
     base: { type: "string" },
     "no-zip": { type: "boolean", default: false },
     concurrency: { type: "string", default: "6" },
@@ -46,7 +68,8 @@ const die = (m) => { console.error(`\n✗ ${m}\n`); process.exit(1); };
 const slugify = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 if (!args.title && !args.slug) die('Informe pelo menos --title "Nome do projeto"');
-const slug = args.slug ? slugify(args.slug) : slugify(args.title);
+// --slug é usado como está (é o nome da pasta no R2, que diferencia maiúsculas)
+const slug = args.slug ? args.slug.trim().replace(/[^A-Za-z0-9._-]+/g, "-") : slugify(args.title);
 const title = args.title || slug;
 const date = args.date || new Date().toISOString().slice(0, 10);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) die("--date deve ser AAAA-MM-DD");
@@ -166,6 +189,8 @@ if (args.source) {
 if (!files.length) die(args.source ? "Nenhuma foto (jpg/png/tif/webp) na pasta." : `Nenhuma foto encontrada em ${slug}/original/ — envie os originais antes.`);
 
 const skipped = [];
+const coverTarget = args["cover-match"] ? decodeFp(args["cover-match"]) : null;
+const fps = new Map();
 console.log(`${files.length} fotos. Gerando miniaturas${args.source ? " e enviando originais" : ""}…`);
 const photos = new Array(files.length);
 const t0 = Date.now();
@@ -185,6 +210,7 @@ await pool(files, CONC, async (f, k) => {
       store.put(`${slug}/preview/${stem(f)}.webp`, preview, "image/webp"),
     ]);
     photos[k] = { f, w: thumb.info.width, h: thumb.info.height };
+    if (coverTarget) fps.set(f, await fingerprint(thumb.data));
   } catch (e) {
     skipped.push(`${f}: ${e.message}`);
   }
@@ -216,7 +242,12 @@ if (!args["no-zip"]) {
 }
 
 // ---------- dados do site ----------
-const cover = args.cover && ok.some((p) => p.f === args.cover) ? args.cover : ok[0].f;
+let cover = args.cover && ok.some((p) => p.f === args.cover) ? args.cover : ok[0].f;
+if (coverTarget && fps.size) {
+  const ranked = [...fps].map(([f, fp]) => [f, fpDistance(coverTarget, fp)]).sort((a, b) => a[1] - b[1]);
+  cover = ranked[0][0];
+  console.log(`\nCapa por imagem: ${ranked.slice(0, 3).map(([f, d]) => `${f} (${d})`).join(", ")}`);
+}
 const extra = args.base ? { base: args.base } : {};
 const project = { slug, title, date, cover, ...extra, ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
 await fsp.mkdir(path.join(ROOT, "data/projects"), { recursive: true });

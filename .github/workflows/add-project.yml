@@ -17,6 +17,9 @@ on:
       cover:
         description: "Foto de capa (ex.: DSC_0123.jpg) — opcional"
         required: false
+      cover_match:
+        description: "Código da capa por imagem (gerado pelo comando fingerprint) — opcional"
+        required: false
 
 permissions:
   contents: write
@@ -44,8 +47,9 @@ jobs:
           SLUG: ${{ inputs.slug }}
           DATE: ${{ inputs.date }}
           COVER: ${{ inputs.cover }}
+          COVER_MATCH: ${{ inputs.cover_match }}
         run: |
-          node scripts/add-project.mjs --title "$TITLE" --slug "$SLUG" --date "$DATE" ${COVER:+--cover "$COVER"} --concurrency 8
+          node scripts/add-project.mjs --title "$TITLE" --slug "$SLUG" --date "$DATE" ${COVER:+--cover "$COVER"} ${COVER_MATCH:+--cover-match "$COVER_MATCH"} --concurrency 8
       - name: Publicar no site
         env:
           TITLE: ${{ inputs.title }}
