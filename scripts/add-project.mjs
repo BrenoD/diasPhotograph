@@ -184,6 +184,7 @@ if (store.canWrite) {
 
 let files;
 let readOriginal;
+let origDir = "original";
 let streamOriginal;
 
 if (args.source) {
@@ -193,20 +194,35 @@ if (args.source) {
   readOriginal = (f) => fsp.readFile(path.join(src, f));
   streamOriginal = async (f) => fs.createReadStream(path.join(src, f));
 } else {
-  const prefix = `${slug}/original/`;
-  files = (await store.list(prefix)).map((k) => k.slice(prefix.length)).filter((f) => f && !f.includes("/") && EXT.test(f)).sort(natural);
+  // os originais podem estar em <slug>/original/ ou direto em <slug>/
+  const photosIn = async (prefix) =>
+    (await store.list(prefix)).map((k) => k.slice(prefix.length)).filter((f) => f && !f.includes("/") && EXT.test(f)).sort(natural);
+  let prefix = `${slug}/original/`;
+  files = await photosIn(prefix);
+  if (!files.length) {
+    prefix = `${slug}/`;
+    files = await photosIn(prefix);
+    if (files.length) origDir = "";
+  }
+  if (!files.length) {
+    const all = await store.list("");
+    console.log(`Nada em ${slug}/. O bucket tem ${all.length} arquivo(s), por exemplo:\n  ${all.slice(0, 10).join("\n  ")}`);
+    die(`Nenhuma foto encontrada em ${slug}/original/ nem em ${slug}/`);
+  }
+  console.log(`Originais em: ${prefix}`);
   readOriginal = (f) => store.get(prefix + f);
   streamOriginal = (f) => store.stream(prefix + f);
-}
 
-if (!args.source && sizes.size) {
-  const prefix = `${slug}/original/`;
-  const empty = files.filter((f) => sizes.get(prefix + f) === 0);
-  const total = files.reduce((n, f) => n + (sizes.get(prefix + f) || 0), 0);
-  console.log(`Tamanho total dos originais: ${(total / 1e9).toFixed(2)} GB`);
-  if (empty.length) die(`${empty.length} de ${files.length} fotos estão com 0 bytes no R2 (o envio não completou). Envie de novo essas fotos.`);
+  if (sizes.size) {
+    const empty = files.filter((f) => sizes.get(prefix + f) === 0);
+    const total = files.reduce((n, f) => n + (sizes.get(prefix + f) || 0), 0);
+    const avg = total / files.length;
+    console.log(`Tamanho total dos originais: ${(total / 1e9).toFixed(2)} GB (média ${(avg / 1e6).toFixed(2)} MB por foto)`);
+    if (empty.length) die(`${empty.length} de ${files.length} fotos estão com 0 bytes no R2 (o envio não completou). Envie de novo essas fotos.`);
+    if (avg < 1e6) console.warn("⚠ As fotos parecem comprimidas (menos de 1 MB cada, em média).");
+  }
 }
-if (!files.length) die(args.source ? "Nenhuma foto (jpg/png/tif/webp) na pasta." : `Nenhuma foto encontrada em ${slug}/original/ — envie os originais antes.`);
+if (!files.length) die("Nenhuma foto (jpg/png/tif/webp) na pasta.");
 
 const skipped = [];
 const coverTarget = args["cover-match"] ? decodeFp(args["cover-match"]) : null;
@@ -269,7 +285,7 @@ if (coverTarget && fps.size) {
   console.log(`\nCapa por imagem: ${ranked.slice(0, 3).map(([f, d]) => `${f} (${d})`).join(", ")}`);
 }
 const extra = args.base ? { base: args.base } : {};
-const project = { slug, title, date, cover, ...extra, ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
+const project = { slug, title, date, cover, ...extra, ...(origDir === "" ? { orig: "" } : {}), ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
 await fsp.mkdir(path.join(ROOT, "data/projects"), { recursive: true });
 await fsp.writeFile(path.join(ROOT, `data/projects/${slug}.json`), JSON.stringify(project) + "\n");
 

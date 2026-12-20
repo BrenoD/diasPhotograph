@@ -19,7 +19,7 @@ const enc = (s) => s.split("/").map(encodeURIComponent).join("/");
 
 export const thumbUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/thumb/${enc(stem(f))}.webp`;
 export const previewUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/preview/${enc(stem(f))}.webp`;
-export const originalUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/original/${enc(f)}`;
+export const originalUrl = (p, f) => `${baseOf(p)}/${enc(p.slug)}/${p.orig === "" ? "" : "original/"}${enc(f)}`;
 export const zipUrl = (p) => `${baseOf(p)}/${enc(p.slug)}/${enc(p.zip || p.slug + ".zip")}`;
 export const coverUrl = (p) => `${baseOf(p)}/${enc(p.slug)}/thumb/${enc(stem(p.cover))}.webp`;
 
