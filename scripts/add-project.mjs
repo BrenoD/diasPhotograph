@@ -177,6 +177,11 @@ const store = makeStore();
 console.log(`\nDias Photographer — projeto "${title}" (${slug})`);
 console.log(`Destino: ${store.label}\n`);
 
+if (store.canWrite) {
+  const w = await store.canWrite();
+  if (w !== true) die(`O R2 recusou gravar no bucket (${w}). A chave precisa da permissão "Object Read & Write".`);
+}
+
 let files;
 let readOriginal;
 let streamOriginal;
@@ -200,10 +205,6 @@ if (!args.source && sizes.size) {
   const total = files.reduce((n, f) => n + (sizes.get(prefix + f) || 0), 0);
   console.log(`Tamanho total dos originais: ${(total / 1e9).toFixed(2)} GB`);
   if (empty.length) die(`${empty.length} de ${files.length} fotos estão com 0 bytes no R2 (o envio não completou). Envie de novo essas fotos.`);
-}
-if (store.canWrite) {
-  const w = await store.canWrite();
-  if (w !== true) die(`O R2 recusou gravar no bucket (${w}). A chave precisa da permissão "Object Read & Write".`);
 }
 if (!files.length) die(args.source ? "Nenhuma foto (jpg/png/tif/webp) na pasta." : `Nenhuma foto encontrada em ${slug}/original/ — envie os originais antes.`);
 
