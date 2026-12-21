@@ -245,6 +245,12 @@ checkWrite();
 // reaproveita miniaturas de uma publicação anterior (envio em lotes)
 const prevData = JSON.parse(await fsp.readFile(path.join(ROOT, `data/projects/${slug}.json`), "utf8").catch(() => "{}"));
 const prevDims = new Map((prevData.photos || []).map((p) => [p.f, p]));
+// fotos escondidas do site (lista "hidden" em data/projects/<slug>.json) continuam no R2, mas ficam de fora
+const hidden = new Set(prevData.hidden || []);
+if (hidden.size) {
+  files = files.filter((f) => !hidden.has(f));
+  console.log(`${hidden.size} foto(s) escondida(s) do site.`);
+}
 const haveThumb = new Set((await store.list(`${slug}/thumb/`)).map((k) => k.slice(`${slug}/thumb/`.length)));
 const havePreview = new Set((await store.list(`${slug}/preview/`)).map((k) => k.slice(`${slug}/preview/`.length)));
 
@@ -335,7 +341,7 @@ if (coverTarget && fps.size) {
 }
 const extra = args.base ? { base: args.base } : {};
 const stamps = { publishedAt: new Date().toISOString(), ...(meta.publishRequestedAt ? { requestedAt: meta.publishRequestedAt } : {}) };
-const project = { slug, title, date, cover, ...stamps, ...extra, ...(origDir === "" ? { orig: "" } : {}), ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
+const project = { slug, title, date, cover, ...stamps, ...extra, ...(hidden.size ? { hidden: [...hidden] } : {}), ...(origDir === "" ? { orig: "" } : {}), ...(args["no-zip"] ? { zip: false } : { zip: zipName }), photos: ok };
 await fsp.mkdir(path.join(ROOT, "data/projects"), { recursive: true });
 await fsp.writeFile(path.join(ROOT, `data/projects/${slug}.json`), JSON.stringify(project) + "\n");
 
